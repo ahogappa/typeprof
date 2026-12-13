@@ -93,10 +93,14 @@ module TypeProf::Core
       end
     end
 
-    def each_included_module(mod, &blk)
+    def each_included_module(mod, path = [mod], &blk)
       mod.included_modules.each do |_inc_decl, inc_mod|
+        # `include` can form a cycle in valid Ruby
+        next if path.include?(inc_mod)
         yield inc_mod, false
-        each_included_module(inc_mod, &blk)
+        path.push(inc_mod)
+        each_included_module(inc_mod, path, &blk)
+        path.pop
       end
     end
 
