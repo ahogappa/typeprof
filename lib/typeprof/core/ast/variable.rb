@@ -99,7 +99,7 @@ module TypeProf::Core
       def install0(genv)
         case @lenv.cref.scope_level
         when :class, :instance
-          box = @changes.add_ivar_read_box(genv, lenv.cref.cpath, lenv.cref.scope_level == :class, @var)
+          box = @changes.add_ivar_read_box(genv, lenv.cref.cpath, lenv.cref.scope_level == :class, @var, lenv.cref.in_method)
           @lenv.apply_ivar_narrowing(genv, self, @var, box.ret)
         else
           Source.new()
@@ -167,7 +167,6 @@ module TypeProf::Core
         val = @rhs.install(genv)
         case @lenv.cref.scope_level
         when :class, :instance
-          @changes.add_ivar_read_box(genv, @lenv.cref.cpath, @lenv.cref.scope_level == :class, @var)
           val = val.new_vertex(genv, self) # avoid multi-edge from val to static_ret.vtx
           @changes.add_edge(genv, val, @static_ret.vtx)
         end

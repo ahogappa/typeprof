@@ -9,6 +9,13 @@ module TypeProf::Core
 
     attr_reader :decls, :defs, :read_boxes, :vtx
 
+    # For an instance variable: what it holds in the objects of the module
+    # and of its descendants, fed by their IVarSlotBoxes. @vtx stays the
+    # writes made in the module itself.
+    def desc_vtx
+      @desc_vtx ||= Vertex.new(self)
+    end
+
     def add_decl(decl)
       @decls << decl
     end

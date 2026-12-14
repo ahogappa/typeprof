@@ -44,6 +44,7 @@ module TypeProf::Core
       @static_reads = {}
       @subclass_checks = Set.empty
       @ivar_reads = Set.empty # should be handled in @ivars ??
+      @ivar_slots = { true => {}, false => {} }
       @cvar_reads = Set.empty
     end
 
@@ -499,6 +500,17 @@ module TypeProf::Core
       end
       @ivar_reads.each {|ivar_read| genv.add_run(ivar_read) }
       @cvar_reads.each {|cvar_read| genv.add_run(cvar_read) }
+      # A method that reads an ivar needs the slot of each descendant of its
+      # module where parents join, and this module may just have become one
+      [false, true].each do |singleton|
+        next unless ivar_join?(singleton)
+        each_ivar_ancestor(singleton) do |anc_mod, anc_singleton|
+          anc_mod.ivar_reads.each do |ivar_read|
+            next unless ivar_read.in_method && ivar_read.singleton == anc_singleton
+            ivar_slot(genv, singleton, ivar_read.name)
+          end
+        end
+      end
     end
 
     def each_descendant(base_mod = nil, &blk)
@@ -521,10 +533,61 @@ module TypeProf::Core
       @ivars[singleton][name] ||= ValueEntity.new
     end
 
+    def ivar_slot(genv, singleton, name)
+      @ivar_slots[singleton][name] ||= IVarSlotBox.new(genv, self, singleton, name)
+    end
+
+    # Whether the objects of this module get instance variables from more
+    # than one parent. With a single parent they hold exactly what the
+    # objects of the parent hold, plus what the module itself writes.
+    def ivar_join?(singleton)
+      (singleton ? @extended_modules : @included_modules).size + (@superclass ? 1 : 0) > 1
+    end
+
+    # Yields the modules whose methods run on the objects of this module,
+    # itself first, with the level an instance variable of such an object
+    # lives at there: an extended module's instance variables are the
+    # extending class's own. Object is left out unless it is the start:
+    # every class descends from it, so what it shares is shared by classes
+    # that have nothing else in common.
+    def each_ivar_ancestor(singleton, visited = {}, &blk)
+      return if visited[[self, singleton]]
+      visited[[self, singleton]] = true
+      yield self, singleton
+      (singleton ? @extended_modules : @included_modules).each_value do |mod|
+        mod.each_ivar_ancestor(false, visited, &blk)
+      end
+      if @superclass && !@superclass.cpath.empty?
+        @superclass.each_ivar_ancestor(singleton, visited, &blk)
+      end
+    end
+
+    # The reverse of each_ivar_ancestor, without the module itself
+    def each_ivar_descendant(singleton, visited = {}, &blk)
+      return if @cpath.empty?
+      @child_modules.each_key do |child|
+        levels = []
+        levels << singleton if child.superclass == self
+        unless singleton
+          levels << false if child.included_modules.value?(self)
+          levels << true if child.extended_modules.value?(self)
+        end
+        levels.each do |child_singleton|
+          next if visited[[child, child_singleton]]
+          visited[[child, child_singleton]] = true
+          yield child, child_singleton
+          child.each_ivar_descendant(child_singleton, visited, &blk)
+        end
+      end
+    end
+
     def add_ivar_decl(genv, singleton, name, decl)
       ive = get_ivar(singleton, name)
       ive.add_decl(decl)
       ive.on_decl_changed(genv)
+      # As a write does, a declaration tells the objects of this module
+      # apart from those of its parents
+      ivar_slot(genv, singleton, name)
       ive
     end
 

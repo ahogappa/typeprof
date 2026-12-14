@@ -275,8 +275,10 @@ module TypeProf::Core
     end
 
     def resolve_ivar(cpath, singleton, name)
-      # TODO: include はあとで考える
       mod = resolve_cpath(cpath)
+      # The objects of a module that writes an ivar hold what those of its
+      # parents do not, and the methods of its ancestors see it by its slot
+      mod.ivar_slot(self, singleton, name)
       mod.get_ivar(singleton, name)
     end
 

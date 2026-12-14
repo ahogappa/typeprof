@@ -34,15 +34,6 @@ scenario/variable/alias-global-variable.rb: update #2, delete line at test.rb:7
 scenario/variable/alias-global-variable.rb: update #2, integer -> string at test.rb:7
 scenario/variable/cvar_operator_write.rb: update #1, delete line at test.rb:2
 scenario/variable/cvar_operator_write.rb: update #1, integer -> string at test.rb:2
-scenario/variable/ivar2.rb: update #2, delete line at test.rb:5
-scenario/variable/ivar2.rb: update #3, delete line at test.rb:5
-scenario/variable/ivar2.rb: update #4, delete line at test.rb:5
-scenario/variable/ivar2.rb: update #5, delete line at test.rb:5
-scenario/variable/ivar2.rb: update #6, delete line at test.rb:5
-scenario/variable/ivar2.rb: update #7, delete line at test.rb:5
-scenario/variable/ivar2.rb: update #8, delete line at test.rb:5
-scenario/variable/ivar3.rb: update #1, delete line at test0.rb:2
-scenario/variable/ivar3.rb: update #2, delete line at test1.rb:3
 scenario/variable/operator_write.rb: update #1 with the top-level copied into a method, delete line at test.rb:37
 scenario/variable/operator_write.rb: update #1 with the top-level copied into a method, integer -> string at test.rb:1, restored
 scenario/variable/operator_write.rb: update #1 with the top-level copied into a method, integer -> string at test.rb:37

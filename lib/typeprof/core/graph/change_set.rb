@@ -126,9 +126,9 @@ module TypeProf::Core
       new_boxes[key] ||= GVarReadBox.new(@node, genv, var)
     end
 
-    def add_ivar_read_box(genv, cpath, singleton, name)
-      key = [:ivar_read, cpath, singleton, name]
-      new_boxes[key] ||= IVarReadBox.new(@node, genv, cpath, singleton, name)
+    def add_ivar_read_box(genv, cpath, singleton, name, in_method)
+      key = [:ivar_read, cpath, singleton, name, in_method]
+      new_boxes[key] ||= IVarReadBox.new(@node, genv, cpath, singleton, name, in_method)
     end
 
     def add_cvar_read_box(genv, cpath, name)

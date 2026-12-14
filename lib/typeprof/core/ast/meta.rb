@@ -126,7 +126,7 @@ module TypeProf::Core
       def install0(genv)
         @args.each do |arg|
           ivar_name = :"@#{ arg }"
-          ivar_box = @changes.add_ivar_read_box(genv, @lenv.cref.cpath, @singleton, ivar_name)
+          ivar_box = @changes.add_ivar_read_box(genv, @lenv.cref.cpath, @singleton, ivar_name, true)
           ret_box = @changes.add_escape_box(genv, ivar_box.ret)
           @changes.add_method_def_box(genv, @lenv.cref.cpath, @singleton, arg, FormalArguments::Empty, [ret_box])
         end
@@ -252,7 +252,7 @@ module TypeProf::Core
 
       def install0(genv)
         @args.zip(@static_ret) do |arg, ive|
-          ivar_box = @changes.add_ivar_read_box(genv, @lenv.cref.cpath, @singleton, :"@#{ arg }")
+          ivar_box = @changes.add_ivar_read_box(genv, @lenv.cref.cpath, @singleton, :"@#{ arg }", true)
           ret_box = @changes.add_escape_box(genv, ivar_box.ret)
           @changes.add_method_def_box(genv, @lenv.cref.cpath, @singleton, arg, FormalArguments::Empty, [ret_box])
 
@@ -381,7 +381,7 @@ module TypeProf::Core
         @members.each do |member|
           # Use bare `:member` (not `:@member`) so the slot can't collide with a
           # user-written @member ivar — Struct/Data fields are not real ivars.
-          ivar_box = @changes.add_ivar_read_box(genv, cpath, false, member)
+          ivar_box = @changes.add_ivar_read_box(genv, cpath, false, member, true)
           ret_box = @changes.add_escape_box(genv, ivar_box.ret)
           @changes.add_method_def_box(genv, cpath, false, member, FormalArguments::Empty, [ret_box])
 

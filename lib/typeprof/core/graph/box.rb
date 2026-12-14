@@ -1240,18 +1240,18 @@ module TypeProf::Core
   end
 
   class IVarReadBox < Box
-    def initialize(node, genv, cpath, singleton, name)
+    def initialize(node, genv, cpath, singleton, name, in_method)
       super(node)
       @cpath = cpath
       @singleton = singleton
       @name = name
+      @in_method = in_method
       genv.resolve_cpath(cpath).ivar_reads << self
-      @proxy = Vertex.new(node)
       @ret = Vertex.new(node)
       genv.add_run(self)
     end
 
-    attr_reader :node, :const_read, :ret
+    attr_reader :node, :const_read, :ret, :singleton, :name, :in_method
 
     def destroy(genv)
       genv.resolve_cpath(@cpath).ivar_reads.delete(self)
@@ -1260,47 +1260,87 @@ module TypeProf::Core
 
     def run0(genv, changes)
       mod = genv.resolve_cpath(@cpath)
-      singleton = @singleton
-      cur_ive = mod.get_ivar(singleton, @name)
-      target_vtx = nil
-      target_decls = nil
-      genv.each_direct_superclass(mod, singleton) do |mod, singleton|
-        ive = mod.get_ivar(singleton, @name)
+      slot = mod.ivar_slot(genv, @singleton, @name)
+      if @in_method
+        # A method also runs on the objects of the descendants, which hold
+        # what the descendants' other ancestors write as well. A descendant
+        # that writes the ivar has its slot already, and one with a single
+        # parent and no write holds nothing more than the parent; that
+        # leaves those where parents join. Descendants that appear later
+        # get their slots in on_ancestors_updated.
+        mod.each_ivar_descendant(@singleton) do |desc_mod, desc_singleton|
+          desc_mod.ivar_slot(genv, desc_singleton, @name) if desc_mod.ivar_join?(desc_singleton)
+        end
+        changes.add_edge(genv, mod.get_ivar(@singleton, @name).desc_vtx, @ret)
+      else
+        # A class body runs once, on that class alone
+        changes.add_edge(genv, slot.ret, @ret)
+      end
+    end
+  end
+
+  # What an instance variable holds in the objects of one class: the nearest
+  # declaration if there is one, otherwise what every ancestor of the class
+  # writes. A ValueEntity keeps only the writes made in its own module, and a
+  # slot only reads them, so the writes of unrelated classes that share an
+  # ancestor never meet.
+  #
+  # The slot hands its value up to the descendant vertex of every ancestor,
+  # which is what a method defined there reads. A new descendant therefore
+  # adds edges of its own and no box of its ancestors is run again.
+  #
+  # A slot belongs to its module, not to an AST node, and is never destroyed.
+  class IVarSlotBox < Box
+    def initialize(genv, mod, singleton, name)
+      super(nil)
+      @mod = mod
+      @singleton = singleton
+      @name = name
+      @ret = Vertex.new(name)
+      genv.add_run(self)
+    end
+
+    attr_reader :ret
+
+    def run0(genv, changes)
+      ives = []
+      declared = nil
+      genv.each_superclass(@mod, @singleton) do |anc_mod, anc_singleton|
+        changes.add_depended_superclass(anc_mod)
+        ive = anc_mod.get_ivar(anc_singleton, @name)
         # Subscribe to every visited ive so that, if one later acquires an
         # RBS declaration, this box is re-run and switches to the declared
         # type instead of the inferred one.
         changes.add_depended_value_entity(ive)
-        if ive.exist?
-          target_vtx = ive.vtx
-          target_decls = ive.decls unless ive.decls.empty?
-          break if target_decls
+        unless ive.decls.empty?
+          declared = ive
+          break
         end
+        ives << ive
       end
 
-      if target_decls
+      if declared
         # When declarations exist, return declared types instead of assigned types
-        target_decls.each do |decl|
+        declared.decls.each do |decl|
           subst = {}
           if decl.cpath
             decl_mod = genv.resolve_cpath(decl.cpath)
             if decl_mod.type_params && !decl_mod.type_params.empty?
               subst = decl_mod.type_params.to_h do |param, _default_ty|
-                [param, Vertex.new(@node)]
+                [param, Vertex.new(@name)]
               end
             end
           end
           vtx = decl.type.covariant_vertex(genv, changes, subst)
           changes.add_edge(genv, vtx, @ret)
         end
-      elsif target_vtx
-        edges = []
-        if target_vtx != cur_ive.vtx
-          edges << [cur_ive.vtx, @proxy] << [@proxy, target_vtx]
-        end
-        edges << [target_vtx, @ret]
-        edges.each do |src, dst|
-          changes.add_edge(genv, src, dst)
-        end
+      else
+        ives.each {|ive| changes.add_edge(genv, ive.vtx, @ret) }
+      end
+
+      @mod.each_ivar_ancestor(@singleton) do |anc_mod, anc_singleton|
+        changes.add_depended_superclass(anc_mod)
+        changes.add_edge(genv, @ret, anc_mod.get_ivar(anc_singleton, @name).desc_vtx)
       end
     end
   end
