@@ -539,12 +539,18 @@ module TypeProf::Core
 
     def remove_ivar_slot(genv, singleton, name)
       @ivar_slots[singleton].delete(name).destroy(genv)
-      # The entities that were there for this slot alone go with it. A read,
-      # a write or a declaration keeps the slot of its module, and each slot
-      # depends on the entities it uses.
-      genv.each_superclass(self, singleton) do |anc_mod, anc_singleton|
-        ive = anc_mod.ivars[anc_singleton][name]
-        anc_mod.ivars[anc_singleton].delete(name) if ive && !ive.exist? && ive.read_boxes.empty?
+      remove_unused_ivar(name)
+    end
+
+    # Drops the entities of an ivar that nothing uses. A read, a write or a
+    # declaration keeps the slot of its module, and each slot depends on the
+    # entities it uses, so the entity of a module that has a slot is kept
+    # even before the slot has run.
+    def remove_unused_ivar(name)
+      [false, true].each do |singleton|
+        ive = @ivars[singleton][name]
+        next if !ive || ive.exist? || !ive.read_boxes.empty? || @ivar_slots[singleton][name]
+        @ivars[singleton].delete(name)
       end
     end
 

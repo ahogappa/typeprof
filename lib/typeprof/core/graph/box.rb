@@ -1304,8 +1304,9 @@ module TypeProf::Core
   # adds edges of its own and no box of its ancestors is run again.
   #
   # A slot belongs to its module, not to an AST node. It gives itself up when
-  # it runs and nothing needs it any more, so the names that come and go
-  # while the code is edited leave no slot behind.
+  # it runs and nothing needs it any more, and the entities that it has used
+  # go when it uses them no more, so the names that come and go while the
+  # code is edited leave neither a slot nor an entity behind.
   class IVarSlotBox < Box
     def initialize(genv, mod, singleton, name)
       super(nil)
@@ -1348,6 +1349,18 @@ module TypeProf::Core
       false
     end
 
+    def run(genv)
+      return if @destroyed
+      # These modules keep the entities that the slot has used, and would
+      # keep them for nothing once the slot uses others: after an ancestor
+      # has changed, the current ancestors do not lead to them any more
+      ives = @changes.depended_value_entities.dup
+      mods = @changes.depended_superclasses.dup
+      super
+      return if ives == @changes.depended_value_entities
+      mods.each {|mod| mod.remove_unused_ivar(@name) }
+    end
+
     def run0(genv, changes)
       return @mod.remove_ivar_slot(genv, @singleton, @name) unless needed?
 
@@ -1385,7 +1398,7 @@ module TypeProf::Core
       @mod.each_ivar_ancestor(@singleton) do |anc_mod, anc_singleton|
         changes.add_depended_superclass(anc_mod)
         ive = anc_mod.get_ivar(anc_singleton, @name)
-        # An entity that no box depends on is dropped with its slot
+        # An entity is dropped once no box depends on it
         changes.add_depended_value_entity(ive)
         changes.add_edge(genv, @ret, ive.desc_vtx)
       end

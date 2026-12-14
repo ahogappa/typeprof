@@ -17,7 +17,7 @@ module TypeProf::Core
       end
     end
 
-    attr_reader :node, :target, :diagnostics
+    attr_reader :node, :target, :diagnostics, :depended_value_entities, :depended_superclasses
 
     def covariant_types = @covariant_types ||= {}
     def contravariant_types = @contravariant_types ||= {}

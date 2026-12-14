@@ -88,9 +88,171 @@ module TypeProf::Core
       after = count_objects(IVarSlotBox)
 
       assert_operator(after - before, :<, 10)
+      assert_equal([], unused_ivars(service))
+    end
+
+    def test_ivar_entity_goes_with_include
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "module M\nend\n")
+
+      # The read goes together with the include
+      update_ivars(service, "test1.rb", "class C\n  include M\n  def get = @x\nend\n")
+      assert_equal([:@x], ivars_of(service, [:M]))
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:M], [:C], [:Object], [:Kernel], [:BasicObject]))
+      assert_equal(0, ivar_slots_of(service, [:M], [:C]))
+
+      # The read stays
+      update_ivars(service, "test1.rb", "class C\n  include M\n  def get = @x\nend\n")
+      update_ivars(service, "test1.rb", "class C\n  def get = @x\nend\n")
+      assert_equal([], ivars_of(service, [:M]))
+      assert_equal([:@x], ivars_of(service, [:C]))
+      assert_equal(1, ivar_slots_of(service, [:M], [:C]))
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:M], [:C], [:Object], [:Kernel], [:BasicObject]))
+    end
+
+    def test_ivar_entity_goes_with_extend
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "module M\nend\n")
+
+      update_ivars(service, "test1.rb", "class C\n  extend M\n  def self.get = @x\nend\n")
+      assert_equal([:@x], ivars_of(service, [:M]))
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:M], [:C], [:Object], [:Kernel], [:BasicObject]))
+      assert_equal(0, ivar_slots_of(service, [:M], [:C]))
+
+      update_ivars(service, "test1.rb", "class C\n  extend M\n  def self.get = @x\nend\n")
+      update_ivars(service, "test1.rb", "class C\n  def self.get = @x\nend\n")
+      assert_equal([], ivars_of(service, [:M]))
+      assert_equal([:@x], ivars_of(service, [:C]))
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:M], [:C], [:Object], [:Kernel], [:BasicObject]))
+    end
+
+    def test_ivar_entity_goes_with_superclass
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "class Base\nend\nclass Other\nend\n")
+
+      update_ivars(service, "test1.rb", "class C < Base\n  def get = @x\nend\n")
+      assert_equal([:@x], ivars_of(service, [:Base]))
+      # Another superclass, with the read kept
+      update_ivars(service, "test1.rb", "class C < Other\n  def get = @x\nend\n")
+      assert_equal([], ivars_of(service, [:Base]))
+      assert_equal([:@x], ivars_of(service, [:Other]))
+      # No superclass, with the read kept
+      update_ivars(service, "test1.rb", "class C\n  def get = @x\nend\n")
+      assert_equal([], ivars_of(service, [:Base], [:Other]))
+      # The read goes together with the superclass
+      update_ivars(service, "test1.rb", "class C < Base\n  def get = @x\nend\n")
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:Base], [:Other], [:C], [:Object], [:Kernel], [:BasicObject]))
+      assert_equal(0, ivar_slots_of(service, [:Base], [:Other], [:C]))
+    end
+
+    def test_ivar_entity_stays_while_another_class_uses_it
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "module M\n  def set = (@y = 1)\nend\n")
+      update_ivars(service, "test1.rb", "class C1\n  include M\n  def get = @x\nend\n")
+      update_ivars(service, "test2.rb", "class C2\n  include M\n  def get = @x\n  def get_y = @y\nend\n")
+
+      update_ivars(service, "test1.rb", "class C1\n  def get = @x\nend\n")
+      assert_equal([:@y, :@x], ivars_of(service, [:M]))
+      assert_equal("class C2\n  include M\n  def get: -> untyped\n  def get_y: -> Integer\nend", service.dump_declarations("test2.rb").chomp)
+
+      # What is written or declared stays whoever goes
+      update_ivars(service, "test2.rb", "class C2\nend\n")
+      assert_equal([:@y], ivars_of(service, [:M]))
+      update_ivars(service, "test1.rb", "class C1\nend\n")
+      assert_equal([:@y], ivars_of(service, [:M]))
+      assert_equal([], ivars_of(service, [:C1], [:C2]))
+    end
+
+    def test_ivar_comes_back_after_its_entity_is_dropped
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "module M\nend\n")
+      update_ivars(service, "test1.rb", "class C\n  include M\n  def get = @x\nend\n")
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:M], [:C]))
+
+      update_ivars(service, "test1.rb", "class C\n  include M\n  def get = @x\nend\n")
+      update_ivars(service, "test0.rb", "module M\n  def set = (@x = 1)\nend\n")
+      assert_equal("class C\n  include M\n  def get: -> Integer\nend", service.dump_declarations("test1.rb").chomp)
+
+      update_ivars(service, "test0.rb", "module M\nend\n")
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:M], [:C]))
+      update_ivars(service, "test0.rb", "module M\n  def get = @x\nend\n")
+      update_ivars(service, "test1.rb", "class C\n  include M\n  def set = (@x = \"str\")\nend\n")
+      assert_equal("module M\n  def get: -> String\nend", service.dump_declarations("test0.rb").chomp)
+    end
+
+    def test_ivar_entity_goes_with_unresolved_superclass
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "class Base\nend\n")
+      update_ivars(service, "test1.rb", "class C < Base\n  def get = @x\n  def self.get = @y\nend\n")
+      assert_equal([:@x, :@y], ivars_of(service, [:Base]))
+      # Without Base, the singleton class of C is not below that of Object
+      update_ivars(service, "test0.rb", "")
+      update_ivars(service, "test0.rb", "class Base\nend\n")
+      assert_equal([:@x, :@y], ivars_of(service, [:Base]))
+      update_ivars(service, "test1.rb", "class C\nend\n")
+      assert_equal([], ivars_of(service, [:Base], [:C], [:Object], [:Kernel], [:BasicObject], [:Module], [:Class]))
+    end
+
+    def test_ivar_of_former_ancestors_leaves_no_entity
+      service = TypeProf::Core::Service.new({})
+      update_ivars(service, "test0.rb", "module M\nend\nmodule N\nend\nclass Base\nend\n")
+      # Each edit renames the ivar, and the ancestors go together with the read
+      100.times do |i|
+        update_ivars(service, "test1.rb", "class C < Base\n  include M\n  extend N\n  def get = @x#{ i }\n  def self.get = @y#{ i }\nend\n")
+        update_ivars(service, "test1.rb", "class C\nend\n")
+      end
+
+      assert_equal([], ivars_of(service, [:M], [:N], [:Base], [:C], [:Object], [:Kernel], [:BasicObject]))
+      assert_equal(0, ivar_slots_of(service, [:M], [:N], [:Base], [:C]))
     end
 
     private
+
+    def update_ivars(service, path, code)
+      service.update_file(path, code)
+      assert_equal([], unused_ivars(service))
+    end
+
+    # The entities of ivars that nothing reads, writes, declares or depends on, in all the modules
+    def unused_ivars(service)
+      unused = []
+      mods = [service.genv.resolve_cpath([])]
+      visited = {}.compare_by_identity
+      until mods.empty?
+        mod = mods.pop
+        next if visited[mod]
+        visited[mod] = true
+        [false, true].each do |singleton|
+          mod.ivars[singleton].each do |name, ive|
+            unused << [mod.cpath, singleton, name] if !ive.exist? && ive.read_boxes.empty?
+          end
+        end
+        mods.concat(mod.inner_modules.values)
+      end
+      unused
+    end
+
+    # The names of the ivars that the modules keep an entity of
+    def ivars_of(service, *cpaths)
+      cpaths.flat_map do |cpath|
+        mod = service.genv.resolve_cpath(cpath)
+        mod.ivars[false].keys + mod.ivars[true].keys
+      end
+    end
+
+    def ivar_slots_of(service, *cpaths)
+      cpaths.sum do |cpath|
+        mod = service.genv.resolve_cpath(cpath)
+        mod.ivar_slots[false].size + mod.ivar_slots[true].size
+      end
+    end
 
     def count_objects(klass)
       GC.start
