@@ -1343,38 +1343,33 @@ module TypeProf::Core
       return @mod.remove_ivar_slot(genv, @singleton, @name) unless needed?
 
       ives = []
-      declared = nil
-      genv.each_superclass(@mod, @singleton) do |anc_mod, anc_singleton|
-        changes.add_depended_superclass(anc_mod)
-        ive = anc_mod.get_ivar(anc_singleton, @name)
-        # Subscribe to every visited ive so that, if one later acquires an
-        # RBS declaration, this box is re-run and switches to the declared
-        # type instead of the inferred one.
-        changes.add_depended_value_entity(ive)
-        unless ive.decls.empty?
-          declared = ive
-          break
-        end
-        ives << ive
+      declared = []
+      visited = {}
+      mod, singleton = @mod, @singleton
+      while mod && declared.empty?
+        visit(genv, changes, mod, singleton, visited, ives, declared)
+        singleton, mod = genv.get_superclass(singleton, mod)
       end
 
-      if declared
+      if declared.empty?
+        ives.each {|ive| changes.add_edge(genv, ive.vtx, @ret) }
+      else
         # When declarations exist, return declared types instead of assigned types
-        declared.decls.each do |decl|
-          subst = {}
-          if decl.cpath
-            decl_mod = genv.resolve_cpath(decl.cpath)
-            if decl_mod.type_params && !decl_mod.type_params.empty?
-              subst = decl_mod.type_params.to_h do |param, _default_ty|
-                [param, Vertex.new(@name)]
+        declared.each do |ive|
+          ive.decls.each do |decl|
+            subst = {}
+            if decl.cpath
+              decl_mod = genv.resolve_cpath(decl.cpath)
+              if decl_mod.type_params && !decl_mod.type_params.empty?
+                subst = decl_mod.type_params.to_h do |param, _default_ty|
+                  [param, Vertex.new(@name)]
+                end
               end
             end
+            vtx = decl.type.covariant_vertex(genv, changes, subst)
+            changes.add_edge(genv, vtx, @ret)
           end
-          vtx = decl.type.covariant_vertex(genv, changes, subst)
-          changes.add_edge(genv, vtx, @ret)
         end
-      else
-        ives.each {|ive| changes.add_edge(genv, ive.vtx, @ret) }
       end
 
       @mod.each_ivar_ancestor(@singleton) do |anc_mod, anc_singleton|
@@ -1383,6 +1378,32 @@ module TypeProf::Core
         # An entity that no box depends on is dropped with its slot
         changes.add_depended_value_entity(ive)
         changes.add_edge(genv, @ret, ive.desc_vtx)
+      end
+    end
+
+    # Collects the entities of a class and of the modules mixed into it,
+    # apart from the ones that declare the ivar. A declaration hides what
+    # the declaring module includes itself, and the superclass. The modules
+    # mixed into one class are not ordered among themselves, as in the
+    # method search of MethodCallBox: which one Ruby looks at first depends
+    # on the order the files are loaded in, and the order they are kept in
+    # here changes whenever a file is analyzed again.
+    def visit(genv, changes, mod, singleton, visited, ives, declared)
+      return if visited[[mod, singleton]]
+      visited[[mod, singleton]] = true
+      changes.add_depended_superclass(mod)
+      ive = mod.get_ivar(singleton, @name)
+      # Subscribe to every visited ive so that, if one later acquires an
+      # RBS declaration, this box is re-run and switches to the declared
+      # type instead of the inferred one.
+      changes.add_depended_value_entity(ive)
+      if ive.decls.empty?
+        ives << ive
+        (singleton ? mod.extended_modules : mod.included_modules).each_value do |mixin|
+          visit(genv, changes, mixin, false, visited, ives, declared)
+        end
+      else
+        declared << ive
       end
     end
   end
