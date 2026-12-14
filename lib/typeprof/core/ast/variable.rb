@@ -119,12 +119,12 @@ module TypeProf::Core
     end
 
     class InstanceVariableWriteNode < Node
-      def initialize(raw_node, rhs, lenv, conditional: false)
+      def initialize(raw_node, rhs, lenv)
         super(raw_node, lenv)
         @var = raw_node.name
         @var_code_range = lenv.code_range_from_node(raw_node.respond_to?(:name_loc) ? raw_node.name_loc : raw_node)
         @rhs = rhs
-        @conditional = conditional
+        @conditional = raw_node.type == :instance_variable_or_write_node || raw_node.type == :instance_variable_and_write_node
       end
 
       attr_reader :var, :var_code_range, :rhs, :conditional
