@@ -76,6 +76,7 @@ module TypeProf::Core
     attr_reader :static_reads
     attr_reader :subclass_checks
     attr_reader :ivar_reads
+    attr_reader :ivar_slots
     attr_reader :cvar_reads
 
     def module?
@@ -505,9 +506,8 @@ module TypeProf::Core
       [false, true].each do |singleton|
         next unless ivar_join?(singleton)
         each_ivar_ancestor(singleton) do |anc_mod, anc_singleton|
-          anc_mod.ivar_reads.each do |ivar_read|
-            next unless ivar_read.in_method && ivar_read.singleton == anc_singleton
-            ivar_slot(genv, singleton, ivar_read.name)
+          anc_mod.ivar_slots[anc_singleton].each do |name, slot|
+            ivar_slot(genv, singleton, name) if slot.read_in_method?
           end
         end
       end
@@ -535,6 +535,17 @@ module TypeProf::Core
 
     def ivar_slot(genv, singleton, name)
       @ivar_slots[singleton][name] ||= IVarSlotBox.new(genv, self, singleton, name)
+    end
+
+    def remove_ivar_slot(genv, singleton, name)
+      @ivar_slots[singleton].delete(name).destroy(genv)
+      # The entities that were there for this slot alone go with it. A read,
+      # a write or a declaration keeps the slot of its module, and each slot
+      # depends on the entities it uses.
+      genv.each_superclass(self, singleton) do |anc_mod, anc_singleton|
+        ive = anc_mod.ivars[anc_singleton][name]
+        anc_mod.ivars[anc_singleton].delete(name) if ive && !ive.exist? && ive.read_boxes.empty?
+      end
     end
 
     # Whether the objects of this module get instance variables from more

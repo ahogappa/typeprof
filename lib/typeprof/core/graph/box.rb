@@ -1246,16 +1246,30 @@ module TypeProf::Core
       @singleton = singleton
       @name = name
       @in_method = in_method
-      genv.resolve_cpath(cpath).ivar_reads << self
+      mod = genv.resolve_cpath(cpath)
+      mod.ivar_reads << self
+      mod.ivar_slot(genv, singleton, name).reads << self
       @ret = Vertex.new(node)
       genv.add_run(self)
     end
 
-    attr_reader :node, :const_read, :ret, :singleton, :name, :in_method
+    attr_reader :node, :const_read, :ret, :in_method
 
     def destroy(genv)
-      genv.resolve_cpath(@cpath).ivar_reads.delete(self)
+      mod = genv.resolve_cpath(@cpath)
+      mod.ivar_reads.delete(self)
       super(genv)
+      # The slots that were kept for this read find out by running whether
+      # something else still needs them
+      slot = mod.ivar_slot(genv, @singleton, @name)
+      slot.reads.delete(self)
+      genv.add_run(slot) if slot.reads.empty?
+      if @in_method && !slot.read_in_method?
+        mod.each_ivar_descendant(@singleton) do |desc_mod, desc_singleton|
+          desc_slot = desc_mod.ivar_slots[desc_singleton][@name]
+          genv.add_run(desc_slot) if desc_slot
+        end
+      end
     end
 
     def run0(genv, changes)
@@ -1289,20 +1303,45 @@ module TypeProf::Core
   # which is what a method defined there reads. A new descendant therefore
   # adds edges of its own and no box of its ancestors is run again.
   #
-  # A slot belongs to its module, not to an AST node, and is never destroyed.
+  # A slot belongs to its module, not to an AST node. It gives itself up when
+  # it runs and nothing needs it any more, so the names that come and go
+  # while the code is edited leave no slot behind.
   class IVarSlotBox < Box
     def initialize(genv, mod, singleton, name)
       super(nil)
       @mod = mod
       @singleton = singleton
       @name = name
+      @reads = Set.empty
       @ret = Vertex.new(name)
       genv.add_run(self)
     end
 
-    attr_reader :ret
+    attr_reader :ret, :reads
+
+    # A read in a method also sees the slots of the descendants
+    def read_in_method?
+      @reads.each {|read| return true if read.in_method }
+      false
+    end
+
+    # Whether the slot can differ from that of the parent: the ivar is read,
+    # written or declared in the module, or parents join there below a
+    # method that reads it
+    def needed?
+      return true unless @reads.empty?
+      return true if @mod.get_ivar(@singleton, @name).exist?
+      return false unless @mod.ivar_join?(@singleton)
+      @mod.each_ivar_ancestor(@singleton) do |anc_mod, anc_singleton|
+        anc_slot = anc_mod.ivar_slots[anc_singleton][@name]
+        return true if anc_slot && anc_slot.read_in_method?
+      end
+      false
+    end
 
     def run0(genv, changes)
+      return @mod.remove_ivar_slot(genv, @singleton, @name) unless needed?
+
       ives = []
       declared = nil
       genv.each_superclass(@mod, @singleton) do |anc_mod, anc_singleton|
@@ -1340,7 +1379,10 @@ module TypeProf::Core
 
       @mod.each_ivar_ancestor(@singleton) do |anc_mod, anc_singleton|
         changes.add_depended_superclass(anc_mod)
-        changes.add_edge(genv, @ret, anc_mod.get_ivar(anc_singleton, @name).desc_vtx)
+        ive = anc_mod.get_ivar(anc_singleton, @name)
+        # An entity that no box depends on is dropped with its slot
+        changes.add_depended_value_entity(ive)
+        changes.add_edge(genv, @ret, ive.desc_vtx)
       end
     end
   end

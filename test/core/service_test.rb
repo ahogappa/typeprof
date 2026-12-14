@@ -65,7 +65,37 @@ module TypeProf::Core
       end
     end
 
+    def test_ivar_that_is_gone_leaves_no_slot
+      service = TypeProf::Core::Service.new({})
+      service.update_file("test0.rb", <<~RUBY)
+        class Base; end
+        class Foo < Base
+          include M
+        end
+        class Bar < Base
+          include M
+        end
+      RUBY
+      # Each edit renames an ivar that is read, one that is written and one that is declared
+      update = ->(i) do
+        service.update_file("test1.rb", "module M\n  def get = @r#{ i }\n  def set = @w#{ i } = 1\nend\n")
+        service.update_file("test.rbs", "class Foo\n  @d#{ i }: Integer\nend\n")
+      end
+
+      10.times(&update)
+      before = count_objects(IVarSlotBox)
+      100.times(&update)
+      after = count_objects(IVarSlotBox)
+
+      assert_operator(after - before, :<, 10)
+    end
+
     private
+
+    def count_objects(klass)
+      GC.start
+      ObjectSpace.each_object(klass).count
+    end
 
     def count_sig_type_nodes(path)
       GC.start
