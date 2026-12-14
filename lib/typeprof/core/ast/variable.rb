@@ -168,7 +168,14 @@ module TypeProf::Core
         case @lenv.cref.scope_level
         when :class, :instance
           val = val.new_vertex(genv, self) # avoid multi-edge from val to static_ret.vtx
-          @changes.add_edge(genv, val, @static_ret.vtx)
+          if @lenv.cref.in_method
+            @changes.add_edge(genv, val, @static_ret.vtx)
+          else
+            # A class body runs once and on the class itself, so unlike what
+            # a method writes, this is not what the subclasses hold as well
+            slot = genv.resolve_cpath(@lenv.cref.cpath).ivar_slot(genv, @lenv.cref.scope_level == :class, @var)
+            @changes.add_edge(genv, val, slot.body_vtx(genv))
+          end
         end
         val
       end

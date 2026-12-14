@@ -1294,10 +1294,10 @@ module TypeProf::Core
   end
 
   # What an instance variable holds in the objects of one class: the nearest
-  # declaration if there is one, otherwise what every ancestor of the class
-  # writes. A ValueEntity keeps only the writes made in its own module, and a
-  # slot only reads them, so the writes of unrelated classes that share an
-  # ancestor never meet.
+  # declaration if there is one, otherwise what the methods of every ancestor
+  # of the class write. A ValueEntity keeps only the writes made by the
+  # methods of its own module, and a slot only reads them, so the writes of
+  # unrelated classes that share an ancestor never meet.
   #
   # The slot hands its value up to the descendant vertex of every ancestor,
   # which is what a method defined there reads. A new descendant therefore
@@ -1318,6 +1318,15 @@ module TypeProf::Core
     end
 
     attr_reader :ret, :reads
+
+    # Takes the writes made outside a method: they are made to the module
+    # itself, so no other slot has them. Few ivars have any.
+    def body_vtx(genv)
+      @body_vtx ||= begin
+        genv.add_run(self)
+        Vertex.new(@name)
+      end
+    end
 
     # A read in a method also sees the slots of the descendants
     def read_in_method?
@@ -1353,6 +1362,7 @@ module TypeProf::Core
 
       if declared.empty?
         ives.each {|ive| changes.add_edge(genv, ive.vtx, @ret) }
+        changes.add_edge(genv, @body_vtx, @ret) if @body_vtx
       else
         # When declarations exist, return declared types instead of assigned types
         declared.each do |ive|

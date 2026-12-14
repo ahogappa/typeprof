@@ -11,7 +11,7 @@ module TypeProf::Core
 
     # For an instance variable: what it holds in the objects of the module
     # and of its descendants, fed by their IVarSlotBoxes. @vtx stays the
-    # writes made in the module itself.
+    # writes made by the methods of the module itself.
     def desc_vtx
       @desc_vtx ||= Vertex.new(self)
     end

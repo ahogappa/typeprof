@@ -690,8 +690,8 @@ module TypeProf::Core
               key = [node.lenv.cref.cpath, scope == :class, node.var]
               unless seen_ivars.include?(key)
                 seen_ivars << key
-                ve = @genv.resolve_ivar(key[0], key[1], key[2])
-                ivars << classify_vertex(ve.vtx)
+                slot = @genv.resolve_cpath(key[0]).ivar_slot(@genv, key[1], key[2])
+                ivars << classify_vertex(slot.ret)
               end
             end
           end
