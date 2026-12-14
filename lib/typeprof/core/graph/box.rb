@@ -1381,7 +1381,17 @@ module TypeProf::Core
         # When declarations exist, return declared types instead of assigned types
         declared.each do |ive|
           ive.decls.each do |decl|
-            changes.add_edge(genv, decl.ret, @ret)
+            subst = {}
+            if decl.cpath
+              decl_mod = genv.resolve_cpath(decl.cpath)
+              if decl_mod.type_params && !decl_mod.type_params.empty?
+                subst = decl_mod.type_params.to_h do |param, _default_ty|
+                  [param, Vertex.new(@name)]
+                end
+              end
+            end
+            vtx = decl.type.covariant_vertex(genv, changes, subst)
+            changes.add_edge(genv, vtx, @ret)
           end
         end
       end
