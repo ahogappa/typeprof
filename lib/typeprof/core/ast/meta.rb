@@ -161,27 +161,26 @@ module TypeProf::Core
       end
 
       def define0(genv)
+        mod = genv.resolve_cpath(lenv.cref.cpath)
         @args.map do |arg|
-          mod = genv.resolve_ivar(lenv.cref.cpath, @singleton, :"@#{ arg }")
-          mod.add_def(self)
-          mod
+          mod.add_ivar_def(genv, @singleton, :"@#{ arg }", self)
         end
       end
 
       def define_copy(genv)
-        @args.map do |arg|
-          mod = genv.resolve_ivar(lenv.cref.cpath, @singleton, :"@#{ arg }")
-          mod.add_def(self)
-          mod.remove_def(@prev_node)
-          mod
+        mod = genv.resolve_cpath(lenv.cref.cpath)
+        @args.each do |arg|
+          ivar_name = :"@#{ arg }"
+          mod.add_ivar_def(genv, @singleton, ivar_name, self)
+          mod.remove_ivar_def(genv, @singleton, ivar_name, @prev_node)
         end
         super(genv)
       end
 
       def undefine0(genv)
+        mod = genv.resolve_cpath(lenv.cref.cpath)
         @args.each do |arg|
-          mod = genv.resolve_ivar(lenv.cref.cpath, @singleton, :"@#{ arg }")
-          mod.remove_def(self)
+          mod.remove_ivar_def(genv, @singleton, :"@#{ arg }", self)
         end
       end
 
@@ -226,27 +225,26 @@ module TypeProf::Core
       end
 
       def define0(genv)
+        mod = genv.resolve_cpath(lenv.cref.cpath)
         @args.map do |arg|
-          mod = genv.resolve_ivar(lenv.cref.cpath, @singleton, :"@#{ arg }")
-          mod.add_def(self)
-          mod
+          mod.add_ivar_def(genv, @singleton, :"@#{ arg }", self)
         end
       end
 
       def define_copy(genv)
-        @args.map do |arg|
-          mod = genv.resolve_ivar(lenv.cref.cpath, @singleton, :"@#{ arg }")
-          mod.add_def(self)
-          mod.remove_def(@prev_node)
-          mod
+        mod = genv.resolve_cpath(lenv.cref.cpath)
+        @args.each do |arg|
+          ivar_name = :"@#{ arg }"
+          mod.add_ivar_def(genv, @singleton, ivar_name, self)
+          mod.remove_ivar_def(genv, @singleton, ivar_name, @prev_node)
         end
         super(genv)
       end
 
       def undefine0(genv)
+        mod = genv.resolve_cpath(lenv.cref.cpath)
         @args.each do |arg|
-          mod = genv.resolve_ivar(lenv.cref.cpath, @singleton, :"@#{ arg }")
-          mod.remove_def(self)
+          mod.remove_ivar_def(genv, @singleton, :"@#{ arg }", self)
         end
       end
 
@@ -319,10 +317,10 @@ module TypeProf::Core
         mod = genv.resolve_cpath(@static_cpath)
         # add_module_def internally calls get_const(name).add_def(self)
         cdef = mod.add_module_def(genv, self)
-        genv.resolve_cpath(struct_base_cpath).add_module_def(genv, self)
+        base = genv.resolve_cpath(struct_base_cpath)
+        base.add_module_def(genv, self)
         @members.each do |member|
-          ive = genv.resolve_ivar(struct_base_cpath, false, member)
-          ive.add_def(self)
+          base.add_ivar_def(genv, false, member, self)
         end
         if @kind == :struct
           # Struct.[] calls the receiver's initialize, like Class#new
@@ -345,9 +343,8 @@ module TypeProf::Core
         base.add_module_def(genv, self)
         base.remove_module_def(genv, @prev_node)
         @members.each do |member|
-          ive = genv.resolve_ivar(struct_base_cpath, false, member)
-          ive.add_def(self)
-          ive.remove_def(@prev_node)
+          base.add_ivar_def(genv, false, member, self)
+          base.remove_ivar_def(genv, false, member, @prev_node)
         end
         super(genv)
       end
@@ -358,8 +355,7 @@ module TypeProf::Core
         base = genv.resolve_cpath(struct_base_cpath)
         base.remove_module_def(genv, self)
         @members.each do |member|
-          ive = genv.resolve_ivar(struct_base_cpath, false, member)
-          ive.remove_def(self)
+          base.remove_ivar_def(genv, false, member, self)
         end
         # On an update, the new node has already set the builtin
         if base.module_defs.to_a.none? { _1.kind == :struct }

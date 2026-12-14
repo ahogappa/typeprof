@@ -1242,54 +1242,24 @@ module TypeProf::Core
   class IVarReadBox < Box
     def initialize(node, genv, cpath, singleton, name, in_method)
       super(node)
-      @cpath = cpath
-      @singleton = singleton
-      @name = name
       @in_method = in_method
       mod = genv.resolve_cpath(cpath)
-      mod.ivar_reads << self
-      mod.ivar_slot(genv, singleton, name).reads << self
+      @slot = mod.ivar_slot(genv, singleton, name)
+      @slot.add_read(genv, in_method)
+      @vtx = in_method ? mod.get_ivar(singleton, name).desc_vtx : @slot.ret
       @ret = Vertex.new(node)
       genv.add_run(self)
     end
 
-    attr_reader :node, :const_read, :ret, :in_method
+    attr_reader :ret
 
     def destroy(genv)
-      mod = genv.resolve_cpath(@cpath)
-      mod.ivar_reads.delete(self)
       super(genv)
-      # The slots that were kept for this read find out by running whether
-      # something else still needs them
-      slot = mod.ivar_slot(genv, @singleton, @name)
-      slot.reads.delete(self)
-      genv.add_run(slot) if slot.reads.empty?
-      if @in_method && !slot.read_in_method?
-        mod.each_ivar_descendant(@singleton) do |desc_mod, desc_singleton|
-          desc_slot = desc_mod.ivar_slots[desc_singleton][@name]
-          genv.add_run(desc_slot) if desc_slot
-        end
-      end
+      @slot.remove_read(genv, @in_method)
     end
 
     def run0(genv, changes)
-      mod = genv.resolve_cpath(@cpath)
-      slot = mod.ivar_slot(genv, @singleton, @name)
-      if @in_method
-        # A method also runs on the objects of the descendants, which hold
-        # what the descendants' other ancestors write as well. A descendant
-        # that writes the ivar has its slot already, and one with a single
-        # parent and no write holds nothing more than the parent; that
-        # leaves those where parents join. Descendants that appear later
-        # get their slots in on_ancestors_updated.
-        mod.each_ivar_descendant(@singleton) do |desc_mod, desc_singleton|
-          desc_mod.ivar_slot(genv, desc_singleton, @name) if desc_mod.ivar_join?(desc_singleton)
-        end
-        changes.add_edge(genv, mod.get_ivar(@singleton, @name).desc_vtx, @ret)
-      else
-        # A class body runs once, on that class alone
-        changes.add_edge(genv, slot.ret, @ret)
-      end
+      changes.add_edge(genv, @vtx, @ret)
     end
   end
 
@@ -1313,12 +1283,41 @@ module TypeProf::Core
       @mod = mod
       @singleton = singleton
       @name = name
-      @reads = Set.empty
+      @reads = 0
+      @method_reads = 0
       @ret = Vertex.new(name)
       genv.add_run(self)
     end
 
-    attr_reader :ret, :reads
+    attr_reader :ret
+
+    def add_read(genv, in_method)
+      @reads += 1
+      if in_method && (@method_reads += 1) == 1
+        # A method also runs on the objects of the descendants, which hold
+        # what the descendants' other ancestors write as well. A descendant
+        # that writes the ivar has its slot already, and one with a single
+        # parent and no write holds nothing more than the parent; that
+        # leaves those where parents join. Descendants that appear later
+        # get their slots in on_ancestors_updated.
+        @mod.each_ivar_descendant(@singleton) do |desc_mod, desc_singleton|
+          desc_mod.ivar_slot(genv, desc_singleton, @name) if desc_mod.ivar_join?(desc_singleton)
+        end
+      end
+    end
+
+    def remove_read(genv, in_method)
+      @reads -= 1
+      # The slots that were kept for this read find out by running whether
+      # something else still needs them
+      genv.add_run(self) if @reads == 0
+      if in_method && (@method_reads -= 1) == 0
+        @mod.each_ivar_descendant(@singleton) do |desc_mod, desc_singleton|
+          desc_slot = desc_mod.ivar_slots[desc_singleton][@name]
+          genv.add_run(desc_slot) if desc_slot
+        end
+      end
+    end
 
     # Takes the writes made outside a method: they are made to the module
     # itself, so no other slot has them. Few ivars have any.
@@ -1331,16 +1330,15 @@ module TypeProf::Core
 
     # A read in a method also sees the slots of the descendants
     def read_in_method?
-      @reads.each {|read| return true if read.in_method }
-      false
+      @method_reads > 0
     end
 
     # Whether the slot can differ from that of the parent: the ivar is read,
     # written or declared in the module, or parents join there below a
     # method that reads it
     def needed?
-      return true unless @reads.empty?
-      return true if @mod.get_ivar(@singleton, @name).exist?
+      return true if @reads > 0
+      return true if @mod.ivars[@singleton][@name]&.exist?
       return false unless @mod.ivar_join?(@singleton)
       @mod.each_ivar_ancestor(@singleton) do |anc_mod, anc_singleton|
         anc_slot = anc_mod.ivar_slots[anc_singleton][@name]
@@ -1354,16 +1352,19 @@ module TypeProf::Core
       # These modules keep the entities that the slot has used, and would
       # keep them for nothing once the slot uses others: after an ancestor
       # has changed, the current ancestors do not lead to them any more
-      ives = @changes.depended_value_entities.dup
       mods = @changes.depended_superclasses.dup
+      unless needed?
+        @mod.remove_ivar_slot(genv, @singleton, @name)
+        mods.each {|mod| mod.remove_unused_ivar(@name) }
+        return
+      end
+      ives = @changes.depended_value_entities.dup
       super
       return if ives == @changes.depended_value_entities
       mods.each {|mod| mod.remove_unused_ivar(@name) }
     end
 
     def run0(genv, changes)
-      return @mod.remove_ivar_slot(genv, @singleton, @name) unless needed?
-
       ives = []
       declared = []
       visited = {}
@@ -1380,17 +1381,7 @@ module TypeProf::Core
         # When declarations exist, return declared types instead of assigned types
         declared.each do |ive|
           ive.decls.each do |decl|
-            subst = {}
-            if decl.cpath
-              decl_mod = genv.resolve_cpath(decl.cpath)
-              if decl_mod.type_params && !decl_mod.type_params.empty?
-                subst = decl_mod.type_params.to_h do |param, _default_ty|
-                  [param, Vertex.new(@name)]
-                end
-              end
-            end
-            vtx = decl.type.covariant_vertex(genv, changes, subst)
-            changes.add_edge(genv, vtx, @ret)
+            changes.add_edge(genv, decl.ret, @ret)
           end
         end
       end
@@ -1422,7 +1413,7 @@ module TypeProf::Core
       changes.add_depended_value_entity(ive)
       if ive.decls.empty?
         ives << ive
-        (singleton ? mod.extended_modules : mod.included_modules).each_value do |mixin|
+        mod.mixins(singleton).each_value do |mixin|
           visit(genv, changes, mixin, false, visited, ives, declared)
         end
       else

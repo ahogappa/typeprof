@@ -626,9 +626,7 @@ module TypeProf::Core
       end
 
       def install0(genv)
-        box = @changes.add_type_read_box(genv, @type)
-        @changes.add_edge(genv, box.ret, @static_ret.vtx)
-        box.ret
+        @changes.add_type_read_box(genv, @type).ret
       end
     end
 

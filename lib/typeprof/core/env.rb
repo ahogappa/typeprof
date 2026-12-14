@@ -81,35 +81,20 @@ module TypeProf::Core
     end
 
     def each_superclass(mod, singleton, &blk)
+      visited = {}
       while mod
         # TODO: prepended modules
-        yield mod, singleton
-        if singleton
-          each_extended_module(mod, &blk)
-        else
-          each_included_module(mod, &blk)
-        end
+        each_mixin(mod, singleton, visited, &blk)
         singleton, mod = get_superclass(singleton, mod)
       end
     end
 
-    def each_included_module(mod, path = [mod], &blk)
-      mod.included_modules.each do |_inc_decl, inc_mod|
-        # `include` can form a cycle in valid Ruby
-        next if path.include?(inc_mod)
-        yield inc_mod, false
-        path.push(inc_mod)
-        each_included_module(inc_mod, path, &blk)
-        path.pop
-      end
-    end
-
-    def each_extended_module(mod, &blk)
-      # An extended module contributes its instance methods (singleton = false)
-      # as the receiver's singleton methods.
-      mod.extended_modules.each do |_ext_decl, ext_mod|
-        yield ext_mod, false
-        each_included_module(ext_mod, &blk)
+    def each_mixin(mod, singleton, visited, &blk)
+      return if visited[[mod, singleton]]
+      visited[[mod, singleton]] = true
+      yield mod, singleton
+      mod.mixins(singleton).each_value do |mixin|
+        each_mixin(mixin, false, visited, &blk)
       end
     end
 
@@ -275,13 +260,7 @@ module TypeProf::Core
     end
 
     def resolve_ivar(cpath, singleton, name)
-      mod = resolve_cpath(cpath)
-      # The objects of a module that writes an ivar hold what those of its
-      # parents do not, and the methods of its ancestors see it by its slot.
-      # A write is also taken away through here, after which nothing may
-      # need the slot, so the slot runs to find out.
-      add_run(mod.ivar_slot(self, singleton, name))
-      mod.get_ivar(singleton, name)
+      resolve_cpath(cpath).get_ivar(singleton, name)
     end
 
     def resolve_cvar(cpath, name)

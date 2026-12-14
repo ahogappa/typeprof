@@ -175,11 +175,11 @@ module TypeProf::Core
       when :instance_variable_or_write_node
         read = InstanceVariableReadNode.new(raw_node, lenv)
         rhs = OrNode.new(raw_node, read, raw_node.value, lenv)
-        InstanceVariableWriteNode.new(raw_node, rhs, lenv)
+        InstanceVariableWriteNode.new(raw_node, rhs, lenv, conditional: true)
       when :instance_variable_and_write_node
         read = InstanceVariableReadNode.new(raw_node, lenv)
         rhs = AndNode.new(raw_node, read, raw_node.value, lenv)
-        InstanceVariableWriteNode.new(raw_node, rhs, lenv)
+        InstanceVariableWriteNode.new(raw_node, rhs, lenv, conditional: true)
       when :class_variable_read_node
         ClassVariableReadNode.new(raw_node, lenv)
       when :class_variable_write_node

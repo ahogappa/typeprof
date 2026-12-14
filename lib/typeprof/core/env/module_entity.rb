@@ -43,7 +43,6 @@ module TypeProf::Core
 
       @static_reads = {}
       @subclass_checks = Set.empty
-      @ivar_reads = Set.empty # should be handled in @ivars ??
       @ivar_slots = { true => {}, false => {} }
       @cvar_reads = Set.empty
     end
@@ -75,9 +74,12 @@ module TypeProf::Core
 
     attr_reader :static_reads
     attr_reader :subclass_checks
-    attr_reader :ivar_reads
     attr_reader :ivar_slots
     attr_reader :cvar_reads
+
+    def mixins(singleton)
+      singleton ? @extended_modules : @included_modules
+    end
 
     def module?
       !@superclass && !@basic_object
@@ -499,7 +501,6 @@ module TypeProf::Core
           end
         end
       end
-      @ivar_reads.each {|ivar_read| genv.add_run(ivar_read) }
       @cvar_reads.each {|cvar_read| genv.add_run(cvar_read) }
       # A method that reads an ivar needs the slot of each descendant of its
       # module where parents join, and this module may just have become one
@@ -558,7 +559,7 @@ module TypeProf::Core
     # than one parent. With a single parent they hold exactly what the
     # objects of the parent hold, plus what the module itself writes.
     def ivar_join?(singleton)
-      (singleton ? @extended_modules : @included_modules).size + (@superclass ? 1 : 0) > 1
+      mixins(singleton).size + (@superclass ? 1 : 0) > 1
     end
 
     # Yields the modules whose methods run on the objects of this module,
@@ -571,7 +572,7 @@ module TypeProf::Core
       return if visited[[self, singleton]]
       visited[[self, singleton]] = true
       yield self, singleton
-      (singleton ? @extended_modules : @included_modules).each_value do |mod|
+      mixins(singleton).each_value do |mod|
         mod.each_ivar_ancestor(false, visited, &blk)
       end
       if @superclass && !@superclass.cpath.empty?
@@ -583,18 +584,32 @@ module TypeProf::Core
     def each_ivar_descendant(singleton, visited = {}, &blk)
       return if @cpath.empty?
       @child_modules.each_key do |child|
-        levels = []
-        levels << singleton if child.superclass == self
-        unless singleton
-          levels << false if child.included_modules.value?(self)
-          levels << true if child.extended_modules.value?(self)
-        end
-        levels.each do |child_singleton|
+        [false, true].each do |child_singleton|
+          next unless (child.superclass == self && child_singleton == singleton) ||
+                      (!singleton && child.mixins(child_singleton).value?(self))
           next if visited[[child, child_singleton]]
           visited[[child, child_singleton]] = true
           yield child, child_singleton
           child.each_ivar_descendant(child_singleton, visited, &blk)
         end
+      end
+    end
+
+    def add_ivar_def(genv, singleton, name, def_)
+      ive = get_ivar(singleton, name)
+      ive.add_def(def_)
+      # The objects of a module that writes an ivar hold what those of its
+      # parents do not, and the methods of its ancestors see it by its slot
+      ivar_slot(genv, singleton, name)
+      ive
+    end
+
+    def remove_ivar_def(genv, singleton, name, def_)
+      ive = get_ivar(singleton, name)
+      ive.remove_def(def_)
+      unless ive.exist?
+        slot = @ivar_slots[singleton][name]
+        genv.add_run(slot) if slot
       end
     end
 

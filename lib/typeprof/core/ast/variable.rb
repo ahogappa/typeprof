@@ -119,12 +119,12 @@ module TypeProf::Core
     end
 
     class InstanceVariableWriteNode < Node
-      def initialize(raw_node, rhs, lenv)
+      def initialize(raw_node, rhs, lenv, conditional: false)
         super(raw_node, lenv)
         @var = raw_node.name
         @var_code_range = lenv.code_range_from_node(raw_node.respond_to?(:name_loc) ? raw_node.name_loc : raw_node)
         @rhs = rhs
-        @conditional = raw_node.type == :instance_variable_or_write_node || raw_node.type == :instance_variable_and_write_node
+        @conditional = conditional
       end
 
       attr_reader :var, :var_code_range, :rhs, :conditional
@@ -136,9 +136,8 @@ module TypeProf::Core
         @rhs.define(genv) if @rhs
         case @lenv.cref.scope_level
         when :class, :instance
-          val = genv.resolve_ivar(@lenv.cref.cpath, @lenv.cref.scope_level == :class, @var)
-          val.add_def(self)
-          val
+          mod = genv.resolve_cpath(@lenv.cref.cpath)
+          mod.add_ivar_def(genv, @lenv.cref.scope_level == :class, @var, self)
         else
           # TODO: warn
           nil
@@ -148,9 +147,10 @@ module TypeProf::Core
       def define_copy(genv)
         case @lenv.cref.scope_level
         when :class, :instance
-          val = genv.resolve_ivar(@lenv.cref.cpath, @lenv.cref.scope_level == :class, @var)
-          val.add_def(self)
-          val.remove_def(@prev_node)
+          mod = genv.resolve_cpath(@lenv.cref.cpath)
+          singleton = @lenv.cref.scope_level == :class
+          mod.add_ivar_def(genv, singleton, @var, self)
+          mod.remove_ivar_def(genv, singleton, @var, @prev_node)
         end
         super(genv)
       end
@@ -158,8 +158,8 @@ module TypeProf::Core
       def undefine0(genv)
         case @lenv.cref.scope_level
         when :class, :instance
-          val = genv.resolve_ivar(@lenv.cref.cpath, @lenv.cref.scope_level == :class, @var)
-          val.remove_def(self)
+          mod = genv.resolve_cpath(@lenv.cref.cpath)
+          mod.remove_ivar_def(genv, @lenv.cref.scope_level == :class, @var, self)
         end
         @rhs.undefine(genv) if @rhs
       end
@@ -175,15 +175,16 @@ module TypeProf::Core
           # those classes, and it would feed the variable to itself, where a
           # type stays after its source is gone.
           val = @conditional ? @rhs.e2.ret : ret
-          val = val.new_vertex(genv, self) # avoid multi-edge from val to static_ret.vtx
+          val = val.new_vertex(genv, self) # avoid multi-edge from val to target
           if @lenv.cref.in_method
-            @changes.add_edge(genv, val, @static_ret.vtx)
+            target = @static_ret.vtx
           else
             # A class body runs once and on the class itself, so unlike what
             # a method writes, this is not what the subclasses hold as well
             slot = genv.resolve_cpath(@lenv.cref.cpath).ivar_slot(genv, @lenv.cref.scope_level == :class, @var)
-            @changes.add_edge(genv, val, slot.body_vtx(genv))
+            target = slot.body_vtx(genv)
           end
+          @changes.add_edge(genv, val, target)
           ret = val unless @conditional
         end
         ret
