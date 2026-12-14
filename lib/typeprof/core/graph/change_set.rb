@@ -24,6 +24,8 @@ module TypeProf::Core
     def edges = @edges ||= {}
     def boxes = @boxes ||= {}
 
+    private def new_covariant_types = @new_covariant_types ||= {}
+    private def new_contravariant_types = @new_contravariant_types ||= {}
     private def new_edges = @new_edges ||= {}
     private def new_boxes = @new_boxes ||= {}
 
@@ -57,12 +59,12 @@ module TypeProf::Core
 
     def new_covariant_vertex(genv, sig_type_node)
       # This is used to avoid duplicated vertex generation for the same sig node
-      covariant_types[sig_type_node] ||= Vertex.new(sig_type_node)
+      new_covariant_types[sig_type_node] ||= covariant_types[sig_type_node] || Vertex.new(sig_type_node)
     end
 
     def new_contravariant_vertex(genv, sig_type_node)
       # This is used to avoid duplicated vertex generation for the same sig node
-      contravariant_types[sig_type_node] ||= Vertex.new(sig_type_node)
+      new_contravariant_types[sig_type_node] ||= contravariant_types[sig_type_node] || Vertex.new(sig_type_node)
     end
 
     def add_edge(genv, src, dst)
@@ -167,6 +169,19 @@ module TypeProf::Core
     end
 
     def reinstall(genv)
+      # Keep the vertexes of the sig nodes that this run has used, so that a
+      # re-run meets the same vertexes, and drop the rest: a box can outlive
+      # the RBS declarations it has read, and would keep their nodes alive.
+      # Most change sets never see a sig node and are left without the tables.
+      if @covariant_types || @new_covariant_types
+        @covariant_types, @new_covariant_types = @new_covariant_types, @covariant_types
+        @new_covariant_types&.clear
+      end
+      if @contravariant_types || @new_contravariant_types
+        @contravariant_types, @new_contravariant_types = @new_contravariant_types, @contravariant_types
+        @new_contravariant_types&.clear
+      end
+
       # Edges stored as nested hashes: {src => {dst => true}}
       new_edges.each do |src, new_dsts|
         old_dsts = edges[src]

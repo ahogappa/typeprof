@@ -46,7 +46,31 @@ module TypeProf::Core
       end
     end
 
+    def test_rbs_update_does_not_keep_old_declaration
+      ["", "class Foo\n  def read = @name\nend\n"].each do |rb|
+        service = TypeProf::Core::Service.new({})
+        service.update_file("test.rb", rb)
+        update = ->(i) do
+          service.update_file("test.rbs", "class Foo\n  @name: #{ i.even? ? "String" : "Integer" }\nend\n")
+        end
+
+        10.times(&update)
+        before = count_sig_type_nodes("test.rbs")
+        100.times(&update)
+        after = count_sig_type_nodes("test.rbs")
+
+        # Two counts are compared, and with some room, because the GC may
+        # keep a few nodes alive for a while. A leak keeps one per update.
+        assert_operator(after - before, :<, 10)
+      end
+    end
+
     private
+
+    def count_sig_type_nodes(path)
+      GC.start
+      ObjectSpace.each_object(AST::SigTyNode).count {|node| node.lenv.path == path }
+    end
 
     def with_non_ascii_workspace
       Dir.mktmpdir do |dir|
