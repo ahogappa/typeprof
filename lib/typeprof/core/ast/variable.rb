@@ -124,12 +124,13 @@ module TypeProf::Core
         @var = raw_node.name
         @var_code_range = lenv.code_range_from_node(raw_node.respond_to?(:name_loc) ? raw_node.name_loc : raw_node)
         @rhs = rhs
+        @conditional = raw_node.type == :instance_variable_or_write_node || raw_node.type == :instance_variable_and_write_node
       end
 
-      attr_reader :var, :var_code_range, :rhs
+      attr_reader :var, :var_code_range, :rhs, :conditional
 
       def subnodes = { rhs: }
-      def attrs = { var: }
+      def attrs = { var:, conditional: }
 
       def define0(genv)
         @rhs.define(genv) if @rhs
@@ -164,9 +165,16 @@ module TypeProf::Core
       end
 
       def install0(genv)
-        val = @rhs.install(genv)
+        ret = @rhs.install(genv)
         case @lenv.cref.scope_level
         when :class, :instance
+          # `@x ||= v` and `@x &&= v` store v or nothing. What the variable
+          # holds already is part of the value of the expression but not a
+          # write. Taken as one, it would hand what a method of a module
+          # reads, the values of every class with the module, on to all of
+          # those classes, and it would feed the variable to itself, where a
+          # type stays after its source is gone.
+          val = @conditional ? @rhs.e2.ret : ret
           val = val.new_vertex(genv, self) # avoid multi-edge from val to static_ret.vtx
           if @lenv.cref.in_method
             @changes.add_edge(genv, val, @static_ret.vtx)
@@ -176,8 +184,9 @@ module TypeProf::Core
             slot = genv.resolve_cpath(@lenv.cref.cpath).ivar_slot(genv, @lenv.cref.scope_level == :class, @var)
             @changes.add_edge(genv, val, slot.body_vtx(genv))
           end
+          ret = val unless @conditional
         end
-        val
+        ret
       end
 
       def retrieve_at(pos, &blk)

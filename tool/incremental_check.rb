@@ -40,6 +40,9 @@ class Checker
     ["def self.x -> def x", /\bdef self\./, "def "],
     ["integer -> string", /(?<![\w.:@$])\d+(?![\w.])/, "\"str\""],
     ["string -> symbol", /"[^"#\\]*"/, ":sym"],
+    ["ivar = -> ivar ||=", /(?<![@\w])(@\w+) = /, "\\1 ||= "],
+    ["ivar ||= -> ivar =", /(?<![@\w])(@\w+) \|\|= /, "\\1 = "],
+    ["ivar ||= -> ivar &&=", /(?<![@\w])(@\w+) \|\|= /, "\\1 &&= "],
   ]
 
   # Not copied into a method: a definition need not be analyzed twice, and a
